@@ -27,6 +27,11 @@ dependencies = [
     "rich>=13.0",
 ]
 
+[project.urls]
+Homepage = "https://github.com/Patrineu22/Coder"
+Documentation = "https://github.com/Patrineu22/Coder/blob/main/docs/SETUP.md"
+Issues = "https://github.com/Patrineu22/Coder/issues"
+
 [project.scripts]
 sentinel = "bluetooth_sentinel.cli:main"
 

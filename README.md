@@ -47,27 +47,44 @@ Bluetooth Sentinel works at the packet and profile level:
 
 ---
 
-## Quick start (Linux + BlueZ)
+## Quick start
 
-### 1. Install dependencies
+### One-command setup
+
+<table>
+<tr><th>Linux (full features)</th><th>Windows (BLE mode)</th></tr>
+<tr>
+<td>
+
+```bash
+bash setup_linux.sh
+source .venv/bin/activate
+```
+
+</td>
+<td>
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\setup_windows.ps1
+.\.venv\Scripts\Activate.ps1
+```
+
+</td>
+</tr>
+</table>
+
+The Linux script installs BlueZ, creates the venv, installs `requirements.txt`, grants `CAP_NET_RAW` + `CAP_NET_ADMIN` for raw L2CAP sockets (SDP `0x0001`, AVCTP `0x0017`), and powers on the adapter. The Windows script installs `bleak` + `rich` for BLE scanning and GATT.
+
+**macOS / manual installs / WSL2 USB passthrough / troubleshooting → [docs/SETUP.md](docs/SETUP.md)**
+
+### Manual Linux install
 
 ```bash
 sudo apt-get install -y bluez bluetoothctl python3-venv
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
-```
-
-Raw L2CAP sockets (SDP on PSM `0x0001`, AVCTP on PSM `0x0017`) need `CAP_NET_RAW` and `CAP_NET_ADMIN`.
-Grant them to your interpreter so you don't need `sudo` for every run:
-
-```bash
 sudo setcap cap_net_raw,cap_net_admin+eip "$(readlink -f "$(which python)")"
-```
-
-Power on the adapter:
-
-```bash
 sudo rfkill unblock bluetooth
 bluetoothctl power on
 ```
@@ -129,7 +146,7 @@ python -m unittest discover -s tests -v
 | Subcommand | Purpose | Key options |
 | --- | --- | --- |
 | `scan` | Active BLE MSD/service scan + Classic SDP profile analysis | `--duration`, `--transport auto\|bredr\|le`, `--sdp-probes`, `--name-filter` |
-| `inspect` | Full report for one BD_ADDR | `--target`, `--gatt`, `--avrcp-probe`, `--authorized` |
+| `inspect` | Full report for one BD_ADDR | `--target` (Linux/Classic), `--ble-address` (BLE, any OS), `--gatt`, `--avrcp-probe`, `--authorized` |
 | `control` | Send one AVRCP/MediaPlayer command (optionally monitor) | `--target`, `--authorized`, `--command`, `--volume`, `--channel auto\|dbus\|avctp`, `--pair`, `--watch` |
 | `watch` | Background monitor + auto-reconnect only | `--target`, `--authorized`, `--interval`, `--max-reconnects` |
 
@@ -215,17 +232,31 @@ Dual-mode earbuds frequently advertise over BLE using a random static or resolva
 
 ---
 
-## Linux vs macOS
+## Linux vs Windows vs macOS
 
-| Feature | Linux (BlueZ 5) | macOS (CoreBluetooth) |
-| --- | --- | --- |
-| Active BLE scan + MSD / service UUID filtering | ✅ `BleakScanner` via BlueZ D-Bus | ✅ `BleakScanner` via CoreBluetooth |
-| Active GATT connect & characteristic reads | ✅ Bleak / BlueZ | ✅ Bleak |
-| Classic inquiry, SDP over raw L2CAP (`0x0001`) | ✅ `AF_BLUETOOTH` / `BTPROTO_L2CAP` | ❌ No raw Classic L2CAP sockets from Python |
-| A2DP / AVRCP (`MediaPlayer1`, AVCTP `0x0017`) | ✅ BlueZ D-Bus + raw L2CAP | ❌ Not exposed by CoreBluetooth; requires IOBluetooth / IOBluetoothFamily private frameworks via Swift/Objective-C bindings |
-| Background session monitor & reconnect | ✅ | ⚠️ BLE-only |
+| Feature | Linux (BlueZ 5) | Windows (WinRT) | macOS (CoreBluetooth) |
+| --- | --- | --- | --- |
+| Active BLE scan + MSD / service UUID filtering | ✅ `BleakScanner` via BlueZ D-Bus | ✅ `BleakScanner` via WinRT | ✅ `BleakScanner` via CoreBluetooth |
+| Active GATT connect & characteristic reads | ✅ Bleak / BlueZ | ✅ Bleak | ✅ Bleak |
+| Classic inquiry, SDP over raw L2CAP (`0x0001`) | ✅ `AF_BLUETOOTH` / `BTPROTO_L2CAP` | ❌ no raw Classic L2CAP sockets | ❌ no raw Classic L2CAP sockets |
+| A2DP / AVRCP (`MediaPlayer1`, AVCTP `0x0017`) | ✅ BlueZ D-Bus + raw L2CAP | ❌ needs Linux stack (WSL2/VM/RPi) | ❌ needs IOBluetooth private frameworks |
+| Background session monitor & reconnect | ✅ | ⚠️ BLE only | ⚠️ BLE only |
 
-**macOS usage:** install `bleak` and `rich` (`dbus-fast` is Linux-only and not needed) and run `sentinel scan --transport le` or `sentinel inspect --gatt` for advertisement/GATT reconnaissance. For Classic A2DP/AVRCP experiments, use a Linux host — a Raspberry Pi or USB Bluetooth adapter passed through to a Linux VM works well. Windows (WinRT) is likewise BLE-only through Bleak.
+**Windows / macOS BLE quick start:**
+
+```powershell
+# Windows (after setup_windows.ps1)
+python -m bluetooth_sentinel scan --transport le --duration 12
+python -m bluetooth_sentinel inspect --gatt --ble-address XX:XX:XX:XX:XX:XX
+```
+
+```bash
+# macOS (pip install bleak rich)
+python -m bluetooth_sentinel scan --transport le --duration 12
+python -m bluetooth_sentinel inspect --gatt --ble-address XX:XX:XX:XX:XX:XX
+```
+
+Need full Classic A2DP/AVRCP from a Windows machine? Run Linux via **WSL2 + USB dongle passthrough** (`usbipd-win`), a **Linux VM** with a passed-through USB Bluetooth adapter, or a **Raspberry Pi**. Full instructions: [docs/SETUP.md](docs/SETUP.md).
 
 ---
 
