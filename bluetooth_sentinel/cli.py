@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import logging
 import os
+import platform
 import signal
 import sys
 import threading
@@ -26,6 +27,22 @@ from .session import (
 from .ui import banner, device_report, device_table, monitor_event, print_json, status
 
 LOG = logging.getLogger("bluetooth_sentinel")
+
+
+def _is_linux() -> bool:
+    return platform.system() == "Linux"
+
+
+def _require_linux(feature: str) -> bool:
+    if _is_linux():
+        return True
+    status(
+        f"'{feature}' requires Linux + BlueZ (raw L2CAP / D-Bus). "
+        "On Windows/macOS use 'scan --transport le' and 'inspect --gatt --ble-address'. "
+        "See docs/SETUP.md for WSL2/VM options.",
+        "error",
+    )
+    return False
 
 
 def _env_allowlist() -> list[str]:
@@ -62,6 +79,34 @@ def _merge_devices(
 
 def cmd_scan(args: argparse.Namespace) -> int:
     banner()
+    if not _is_linux():
+        if args.transport == "bredr":
+            return 0 if _require_linux("Classic BR/EDR scanning") else 1
+        status(f"Starting active BLE discovery ({platform.system()}) ...", "info")
+        discovery = BleDiscovery(adapter=args.adapter, timeout=args.duration)
+        ble_devices = discovery.scan(only_targets=False)
+        all_devices = list(ble_devices.values())
+        targets = [
+            d for d in all_devices
+            if d.is_premium_audio_target
+            and (not args.name_filter or args.name_filter.lower() in d.name.lower())
+        ]
+        targets.sort(key=lambda d: -(d.rssi or -999))
+        reasons = {
+            addr: reasons for addr, reasons in discovery.match_reasons.items()
+            if addr in {t.address for t in targets}
+        }
+        status(f"Discovered {len(all_devices)} BLE devices; {len(targets)} audio candidates.", "ok")
+        if args.json:
+            print_json([d.to_dict() for d in targets])
+        else:
+            device_table(targets, reasons)
+            status(
+                "Tip: 'inspect --gatt --ble-address <MAC>' reads GATT; Classic SDP/AVRCP needs Linux.",
+                "info",
+            )
+        return 0
+
     with BlueZManager(adapter=args.adapter) as bluez:
         adapter = bluez.adapter_info()
         status(f"Adapter {args.adapter}: Powered={adapter.get('Powered')} Addr={adapter.get('Address')}", "info")
@@ -113,6 +158,22 @@ def cmd_scan(args: argparse.Namespace) -> int:
 
 def cmd_inspect(args: argparse.Namespace) -> int:
     banner()
+    if not args.target and not args.ble_address:
+        status("inspect requires --target <MAC> (Linux/Classic) or --ble-address <MAC> (BLE, any OS)", "error")
+        return 2
+    if args.ble_address:
+        address = normalise_address(args.ble_address)
+        status(f"Opening BLE GATT connection to {address} ...", "info")
+        gatt_result = gatt_connect_and_inspect(address, timeout=args.gatt_timeout)
+        info = DeviceInfo(address=address, name="BLE GATT target", gatt_details={})
+        session = {
+            "note": "BLE GATT only; Classic SDP / A2DP / AVRCP inspection requires Linux + BlueZ"
+        }
+        device_report(info, session, gatt_result, None, as_json=args.json)
+        return 0
+
+    if not _require_linux("full Classic SDP + GATT inspection"):
+        return 1
     address = normalise_address(args.target)
     with BlueZManager(adapter=args.adapter) as bluez:
         try:
@@ -149,6 +210,8 @@ def _signal_handler(monitor: SessionMonitor, controller: SessionController) -> A
 
 def cmd_control(args: argparse.Namespace) -> int:
     banner()
+    if not _require_linux("AVRCP playback control and session monitoring"):
+        return 1
     address = normalise_address(args.target)
     allowlist = _env_allowlist()
     try:
@@ -223,7 +286,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_scan.set_defaults(func=cmd_scan)
 
     p_inspect = sub.add_parser("inspect", help="deep profile + GATT + session report for one device")
-    p_inspect.add_argument("--target", required=True, help="Classic BD_ADDR (XX:XX:XX:XX:XX:XX)")
+    p_inspect.add_argument("--target", help="Classic BD_ADDR (XX:XX:XX:XX:XX:XX); Linux/BlueZ")
+    p_inspect.add_argument("--ble-address", help="BLE GATT address (XX:XX:XX:XX:XX:XX); any OS with Bleak")
     p_inspect.add_argument("--gatt", action="store_true", help="perform active BLE GATT connection")
     p_inspect.add_argument("--gatt-timeout", type=float, default=10.0)
     p_inspect.add_argument("--avrcp-probe", action="store_true", help="probe AVCTP/AVRCP (requires --authorized)")
